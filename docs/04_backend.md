@@ -155,7 +155,7 @@ API Lambda に残っていた同名の環境変数は、読むコードが無く
 | POST | `/modify` | Cognito JWT | UI 修正（要素選択対応）。`image`・`images`・`imageCaptions`・`attachment` を受け付ける（2026-09-14 から `images`・`imageCaptions`・`attachment` をジョブに渡す。以前は `attachment` を検証して捨てていた） |
 | GET | `/usage` | Cognito JWT | 使用量確認 |
 | GET | `/admin/usage` | admin | 全ユーザー使用量一覧 |
-| POST | `/admin/usage/limit` | admin | ユーザーの月次トークン上限設定 |
+| POST | `/admin/usage/limit` | admin | ユーザーの月次トークン上限設定。グループ管理者が設定できるのは自分のグループの人だけで、額はグループの予算まで。グループの予算が未設定（無制限）の間は設定できない |
 | POST | `/admin/usage/model-allowance` | admin | 利用可能モデルの集合を設定（`{userId, models: ["haiku","opus"]}`）。実モデルを1つも含まない集合は 400 |
 | GET | `/admin/usage/:id` | admin | 特定ユーザーの使用履歴 |
 | GET | `/admin/models` | アカウント管理者 | モデル別の構成と使用量（推論プロファイル・トークン数・リクエスト数・金額。アカウント ID はマスク） |
@@ -170,7 +170,7 @@ API Lambda に残っていた同名の環境変数は、読むコードが無く
 | GET | `/admin/users` | admin | Cognito ユーザー一覧（全ページネーション） |
 | POST | `/admin/users` | admin | Cognito ユーザー作成 |
 | DELETE | `/admin/users/:username` | admin | Cognito ユーザー削除（自分自身は不可） |
-| PATCH | `/admin/users/:username` | admin | ユーザー有効化 / 無効化 |
+| PATCH | `/admin/users/:username` | admin | ユーザー有効化 / 無効化、ユーザー名の変更。グループ管理者が変更できるのは自分のグループの人だけで、同じグループにいるアカウント管理者は変更できない |
 | GET | `/versions` | Cognito JWT | バージョン履歴一覧 |
 | GET | `/versions/:id` | Cognito JWT | 特定バージョン取得 |
 | POST | `/versions` | Cognito JWT | バージョン保存 |
@@ -281,6 +281,8 @@ POST /generate { prompt, ..., approvedPlan: spec }
 代替経路）の非同期呼び出しの上限 256KB を超えます。つまり**長いプランは、Runtime が落ちているときにだけ失敗する**状態でした。
 文書・画像・手直し用の仕様と同じく、180,000 バイトを超えたら `temp/<jobId>.plan.txt` に置いてキーだけを渡し、ジョブ側で読んで消します
 （`uploadPlanIfNeeded` / `resolveJobPlan`）。`test/payload-size.test.mjs` が、大きいフィールドはすべてアップロード用の関数を通ることを照合します。
+ジョブに渡す項目は、どのルートも名前で書き出し、リクエスト本文を展開しません（`test/job-payload-fields.test.mjs`）。
+ジョブが読むのも自分の `temp/<jobId>.` で始まるキーだけで、ほかのキーを渡されたジョブは何も読まずに失敗にします（`test/job-relay-keys.test.mjs`）。
 
 計測値（Haiku・product プリセット〈2026-09-14 に削除〉・「社内の備品貸出を管理する画面」）:
 

@@ -23,7 +23,7 @@ import { logger } from '../utils/logger.js';
 import { getModelInventory, describeModelId } from '../services/model-inventory.js';
 import { maskAccountId } from '../utils/mask-account.js';
 import { MAX_ATTACHMENT_CHARS } from '../utils/data-attachment.js';
-import { canOpenAdminPanel, isSuperAdmin, mayActOn, membersOf, listUserGroups, groupByUsername, createUserGroup, deleteUserGroup, setUserGroup, GroupWouldLoseAdminError, setGroupAdmin, isValidGroupName, membershipOfSub } from '../services/user-groups.js';
+import { canOpenAdminPanel, isSuperAdmin, mayActOn, membersOf, listUserGroups, groupByUsername, createUserGroup, deleteUserGroup, setUserGroup, GroupWouldLoseAdminError, setGroupAdmin, isValidGroupName, membershipOfSub, membershipOfUser } from '../services/user-groups.js';
 import { purgeAccount, purgeGroup, sweepOrphans } from '../services/account-purge.js';
 import { recordPublish } from '../services/published-sites.js';
 import { handleShareRoutes, listProjectsFor, type Caller } from './share-routes.js';
@@ -554,7 +554,7 @@ export const handler = async (
     if (method === 'POST' && path === '/generate') {
       const auth = await authenticateRequest(authorization);
       const body = getBodyString(event);
-      let input: { prompt: string; preset?: string; model?: string; image?: string; projectId?: string; outputKind?: string; approvedPlan?: string; effort?: string; attachment?: { name: string; content: string } };
+      let input: { prompt: string; preset?: string; model?: string; image?: string; images?: string[]; imageCaptions?: string[]; projectId?: string; outputKind?: string; approvedPlan?: string; effort?: string; attachment?: { name: string; content: string } };
       try { input = JSON.parse(body); } catch { return jsonResponse(400, { error: 'リクエストの形式が正しくありません。' }); }
       if (!input.prompt || typeof input.prompt !== 'string') return jsonResponse(400, { error: '依頼文を入力してください。' });
       if (input.prompt.length > MAX_PROMPT_LENGTH) return jsonResponse(400, { error: `依頼文は${MAX_PROMPT_LENGTH.toLocaleString()}文字までです。` });
@@ -595,14 +595,12 @@ export const handler = async (
         const a = validateAttachment(input.attachment);
         if (!a.valid) return jsonResponse(400, { error: a.error });
       }
-      if ((input as { images?: unknown }).images !== undefined) {
-        const im = validateImages((input as { images?: unknown }).images);
+      if (input.images !== undefined) {
+        const im = validateImages(input.images);
         if (!im.valid) return jsonResponse(400, { error: im.error });
       }
-      // Checked here as on /plan and /modify: this route spreads the body into the job, so an
-      // unchecked field would otherwise travel as whatever the client sent.
       {
-        const c = validateImageCaptions((input as { imageCaptions?: unknown }).imageCaptions);
+        const c = validateImageCaptions(input.imageCaptions);
         if (!c.valid) return jsonResponse(400, { error: c.error });
       }
       const rateResult = await checkRateLimit(auth.userId, input.model || 'sonnet');
@@ -618,19 +616,12 @@ export const handler = async (
       await createJob(jobId, auth.userId);
       // The image is up to 5MB of base64 and the async Lambda invoke ceiling is
       // 256KB, so it travels the same way the document does rather than inline.
-      // `experiment` is dropped here: it switches pipeline stages for a measured
-      // comparison, and only a direct Runtime invocation may set it.
-      // `projectOwnerId` and `actorName` are the server's to set, from the access
-      // check above: sent by a client, they would aim the run at someone else's project.
-      const { image: _rawImage, images: _rawImages, projectOwnerId: _spoofedOwner, actorName: _spoofedActor, approvedPlan: _rawPlan, experiment: _experiment, ...inputWithoutImage } =
-        input as typeof input & { images?: string[]; experiment?: unknown; projectOwnerId?: unknown; actorName?: unknown };
       let imageForPayload: { image?: string; imageS3Key?: string };
       let imagesForPayload: { images?: string[]; imagesS3Key?: string };
       let planForPayload: { approvedPlan?: string; approvedPlanS3Key?: string } = {};
       try {
         imageForPayload = await uploadImageIfNeeded(jobId, input.image);
-        imagesForPayload = await uploadContentImages(
-          jobId, (input as { images?: string[] }).images);
+        imagesForPayload = await uploadContentImages(jobId, input.images);
         if (input.approvedPlan) planForPayload = await uploadPlanIfNeeded(jobId, input.approvedPlan);
       } catch (e) {
         await updateJobStatus(jobId, 'failed', undefined, '依頼を保存できませんでした。しばらく待ってから、もう一度お試しください。');
@@ -641,7 +632,20 @@ export const handler = async (
         jobId,
         userId: auth.userId,
         group: auth.membership.group,
-        input: { ...inputWithoutImage, ...imageForPayload, ...imagesForPayload, ...planForPayload, ...projectOwner },
+        /*
+         * Named, as on /plan and /modify, never spread from the body. A spread
+         * carries whatever else the client sent as though the server had set it:
+         * a `*S3Key` of its own, which the job reads and then deletes from the
+         * outputs bucket, or a `projectOwnerId` aiming the run at someone else's
+         * project.
+         */
+        input: {
+          ...imageForPayload, ...imagesForPayload, ...planForPayload,
+          prompt: input.prompt, preset: input.preset, model: input.model, outputKind: input.outputKind, effort: input.effort, projectId: input.projectId,
+          ...projectOwner,
+          ...(input.attachment ? { attachment: input.attachment } : {}),
+          ...(input.imageCaptions ? { imageCaptions: input.imageCaptions } : {}),
+        },
       };
       const invokeErr = await dispatchJob(jobId, jobPayload);
       if (invokeErr) return invokeErr;
@@ -1180,7 +1184,11 @@ export const handler = async (
         if (ceiling === null) {
           return jsonResponse(503, { error: 'グループの予算を読み取れませんでした。しばらく待ってから、もう一度お試しください。' });
         }
-        if (ceiling !== -1 && input.limit > ceiling) {
+        // -1: the group was never given a budget, or was given an unlimited one. No ceiling, so nothing to divide.
+        if (ceiling === -1) {
+          return jsonResponse(403, { error: '予算を変更するには、先にグループの予算を決める必要があります。アカウント管理者にお問い合わせください。' });
+        }
+        if (input.limit > ceiling) {
           return jsonResponse(400, { error: 'グループ全体の予算を超える金額は設定できません。' });
         }
       }
@@ -1601,6 +1609,10 @@ export const handler = async (
       if (!isSuperAdmin(auth.membership)) {
         const mine = new Set(await membersOf(auth.membership.group ?? ''));
         if (!mine.has(username)) return jsonResponse(403, { error: 'このユーザーはあなたのグループに属していません。' });
+        // Never upwards, as in mayActOnUser: an account administrator can be in the group too.
+        if ((await membershipOfUser(username))?.role === 'super-admin') {
+          return jsonResponse(403, { error: 'アカウント管理者は変更できません。' });
+        }
       }
       const body = getBodyString(event);
       let input: { enabled?: boolean; displayName?: string };
@@ -1625,8 +1637,8 @@ export const handler = async (
           return jsonResponse(400, { error: `ユーザー名は1〜${DISPLAY_NAME_MAX}文字で入力してください。` });
         }
         /*
-         * Only an administrator reaches this — the group check above is the
-         * whole authorisation, and it is the reason there is no self-service
+         * Only an administrator reaches this — the checks above are the
+         * whole authorisation, and they are the reason there is no self-service
          * equivalent anywhere else in the file. A user changing their own name
          * would need a route that does not exist.
          */

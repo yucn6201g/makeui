@@ -179,7 +179,7 @@ async function usernamesIn(groupName: string): Promise<string[]> {
 export const membersOf = (name: string): Promise<string[]> => usernamesIn(`${GROUP_PREFIX}${name}`);
 
 /** The role and group of a single account, read from the directory. */
-async function membershipOfUser(username: string): Promise<Membership | null> {
+export async function membershipOfUser(username: string): Promise<Membership | null> {
   if (!USER_POOL_ID) return null;
   const res = await cognito.send(new AdminListGroupsForUserCommand({
     UserPoolId: USER_POOL_ID,

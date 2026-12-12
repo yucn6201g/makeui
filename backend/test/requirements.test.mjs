@@ -288,7 +288,7 @@ check('and the critic checks the specification against it', /Design brief: "\$\{
 check('the build is told', /Original user request: "\$\{prompt\}"\$\{requirementsBlock\(briefRequirements \? requirements : requirements\.filter\(\(r\) => r\.check\.kind !== 'screen'\)\)\}/.test(graph), true);
 // The comparison switch: on unless a direct Runtime invocation turns it off, and the API cannot pass it.
 check('requirement briefing is on unless an experiment turns it off', /const briefRequirements = experiment\?\.requirementBriefing !== false/.test(graph), true);
-check('the API strips the experiment field before dispatch', /experiment: _experiment, \.\.\.inputWithoutImage/.test(read('src/handlers/lambda-handler.ts')), true);
+check('the API never sends the experiment field to a job', /experiment/.test(read('src/handlers/lambda-handler.ts').split("path === '/generate'")[1].split("path === '/plan'")[0]), false);
 check('the job runner forwards it only as that one switch', /requirementBriefing: input\.experiment\.requirementBriefing !== false/.test(read('src/handlers/job-runner.ts')), true);
 /*
  * In the collector and nowhere else, so the judge measures it on both sides of a

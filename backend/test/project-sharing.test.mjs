@@ -105,7 +105,7 @@ const slice = (from, to) => api.slice(api.indexOf(from), api.indexOf(to, api.ind
     check(`${route}: a run on a project needs write`, /requireProject\(auth, input\.projectId, 'write'\)/.test(src), true);
     check(`${route}: and tells the job whose project it is`, /projectOwnerId: gate\.access\.ownerId/.test(src) && /\.\.\.projectOwner/.test(src), true);
   }
-  check('a client cannot aim a run at someone else\'s partition', /projectOwnerId: _spoofedOwner, actorName: _spoofedActor/.test(api), true);
+  check('a client cannot aim a run at someone else\'s partition', /\.\.\.input|input\.(?:projectOwnerId|actorName)/.test(api), false);
   check('404, not 403, for a project the caller cannot see', /if \(!access\) return \{ refused: jsonResponse\(404/.test(api), true);
 }
 

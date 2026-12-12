@@ -32,11 +32,11 @@ check('the threshold and the cap were found', [threshold > 0, cap > 0], [true, t
 check('a plan at the cap, in Japanese, is past the async ceiling', Buffer.byteLength('あ'.repeat(cap), 'utf8') > 256 * 1024, true);
 check('and past the threshold that sends things to S3', Buffer.byteLength('あ'.repeat(cap), 'utf8') > threshold, true);
 
-// The route: the plan is taken out of the inline spread and put back through the helper.
-const generate = handler.slice(handler.indexOf('const jobPayload = {') - 2500, handler.indexOf('const jobPayload = {') + 400);
-check('the generate route strips the inline plan', /approvedPlan: _rawPlan, experiment: _experiment, \.\.\.inputWithoutImage/.test(generate), true);
+// The route: the plan reaches the job only through the helper.
+const generate = handler.slice(handler.indexOf("path === '/generate'"), handler.indexOf("path === '/plan'"));
+check('the generate route never sends the plan inline', /approvedPlan: input\.approvedPlan/.test(generate), false);
 check('and sends it through the upload helper', /planForPayload = await uploadPlanIfNeeded\(jobId, input\.approvedPlan\)/.test(generate), true);
-check('which the payload carries', /input: \{ \.\.\.inputWithoutImage, \.\.\.imageForPayload, \.\.\.imagesForPayload, \.\.\.planForPayload(?:, \.\.\.projectOwner)? \}/.test(generate), true);
+check('which the payload carries', /input: \{\s*\.\.\.imageForPayload, \.\.\.imagesForPayload, \.\.\.planForPayload,/.test(generate), true);
 
 // The job: whichever way it came.
 check('the job reads it from either place', /approvedPlan: await resolveJobPlan\(input\)/.test(runner), true);

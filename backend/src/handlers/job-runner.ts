@@ -246,6 +246,10 @@ export async function runJob(job: JobRequest): Promise<void> {
   const { jobId, userId, group, input, jobType } = job;
   const started = Date.now();
   try {
+    // Every `*S3Key` is read and then deleted, so only the objects this job's own API
+    // call wrote (`temp/<jobId>.…`) may be named — any other key is somebody else's.
+    const foreign = Object.entries(input).find(([name, key]) => name.endsWith('S3Key') && !String(key).startsWith(`temp/${jobId}.`));
+    if (foreign) throw new Error(`Refused ${foreign[0]}: ${foreign[1]} is not an object of this job`);
     await updateJobStatus(jobId, 'running');
 
     if (jobType === 'plan') {

@@ -63,11 +63,8 @@ function route(p) {
 }
 
 /**
- * What a route puts in the job's `input`.
- *
- * Named keys, conditional spreads of `input.x`, the upload payloads (which carry
- * a field or its S3 key), and — for the route that spreads the request body —
- * everything except what it destructured out first.
+ * What a route puts in the job's `input`: named keys, conditional spreads of
+ * `input.x`, and the upload payloads, which carry a field or its S3 key.
  */
 function forwarded(src) {
   const at = src.lastIndexOf('input: {');
@@ -81,23 +78,18 @@ function forwarded(src) {
   if (/\.\.\.(?:planImagesPayload|modifyImagesPayload|imagesForPayload)\b/.test(body)) names.add('images');
   // A shared project's owner and the actor's name, set by the route from its access check.
   if (/\.\.\.projectOwner\b/.test(body)) { names.add('projectOwnerId'); names.add('actorName'); }
-  const spread = /\.\.\.inputWithoutImage/.test(body);
-  const stripped = spread
-    ? [...(/const \{([^}]*)\.\.\.inputWithoutImage \}/.exec(src)?.[1] ?? '').matchAll(/([a-zA-Z]+):/g)].map((m) => m[1])
-    : [];
-  return { names, spread, stripped };
+  // What is spread has to be something the server built, or one named field when it was sent.
+  const foreign = [...body.replace(/\.\.\.\(input\.(\w+) \? \{ \1: input\.\1 \} : \{\}\)/g, '').matchAll(/\.\.\.([^,\s]+)/g)]
+    .map((m) => m[1]).filter((name) => !/^(?:\w+Payload|projectOwner)$/.test(name));
+  return { names, foreign };
 }
 
 for (const [job, p] of [['plan', '/plan'], ['modify', '/modify'], ['generate', '/generate']]) {
   const f = forwarded(route(p));
-  const missing = jobs[job].filter((name) => {
-    if (f.names.has(name)) return false;
-    // A spread body forwards everything the client sent, except what it took out first —
-    // and what it took out must come back through an upload payload.
-    if (f.spread && !f.stripped.includes(name)) return false;
-    return true;
-  });
-  check(`every field the ${job} job reads is forwarded by ${p}`, missing, []);
+  // A spread body carries whatever else the client sent into the job — including an S3 key
+  // of its own, which the job would read and delete as if the API had written it.
+  check(`${p} names every job field, rather than spreading the request body`, f.foreign, []);
+  check(`every field the ${job} job reads is forwarded by ${p}`, jobs[job].filter((name) => !f.names.has(name)), []);
 }
 
 // --- and the edge's own validators name fields that must travel ------------------------------
@@ -105,7 +97,7 @@ for (const p of ['/plan', '/modify', '/generate']) {
   const src = route(p);
   const f = forwarded(src);
   const validated = [...src.matchAll(/validate(?:Image|Images|ImageCaptions|Attachment)\((?:\(input as [^)]*\)|input)\.([a-zA-Z]+)\)/g)].map((m) => m[1]);
-  const dropped = [...new Set(validated)].filter((n) => !f.names.has(n) && !(f.spread && !f.stripped.includes(n)));
+  const dropped = [...new Set(validated)].filter((n) => !f.names.has(n));
   check(`${p} forwards every attachment field it validates`, dropped, []);
 }
 
@@ -116,6 +108,10 @@ for (const p of ['/plan', '/modify', '/generate']) {
   const f = forwarded(before);
   check('the pre-fix plan payload is read as missing the data file and descriptions',
     jobs.plan.filter((n) => !f.names.has(n)), ['attachment', 'imageCaptions']);
+  // And the shape /generate used to have.
+  check('a spread request body is read as one, whatever it is called',
+    forwarded("input: { ...inputWithoutImage, ...imageForPayload, ...projectOwner, ...(input as any), ...JSON.parse(body) },\n dispatchJob").foreign,
+    ['inputWithoutImage', '(input', 'JSON.parse(body)']);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
