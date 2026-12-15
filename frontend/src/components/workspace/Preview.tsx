@@ -3,6 +3,7 @@ import { splitHtmlToFiles } from '../../utils/preview/virtualFs';
 import { toProjectFiles } from '../../utils/preview/scaffold';
 import { buildReactPreview, isCompilableProject } from '../../utils/preview/reactPreview';
 import { PREVIEW_GUARD_SCRIPT } from '../../utils/preview/previewGuard';
+import { buildFullscreenDoc, injectAtStart } from '../../utils/preview/fullscreenDoc';
 import { GeneratingCanvas } from './GeneratingCanvas';
 import type { PhaseEntry } from '../../utils/chat/phaseTranscript';
 
@@ -376,15 +377,7 @@ export function Preview({ html, score, device = 'desktop', onElementSelected,
 
     const extraScripts = selectorMode ? PREVIEW_GUARD_SCRIPT + SELECTOR_SCRIPT : PREVIEW_GUARD_SCRIPT;
     // Case-insensitive injection into head/body
-    const headMatch = doc.match(/<head(\s[^>]*)?>/i);
-    const bodyMatch = doc.match(/<body(\s[^>]*)?>/i);
-    if (headMatch) {
-      doc = doc.replace(headMatch[0], headMatch[0] + extraScripts);
-    } else if (bodyMatch) {
-      doc = doc.replace(bodyMatch[0], bodyMatch[0] + extraScripts);
-    } else {
-      doc = extraScripts + doc;
-    }
+    doc = injectAtStart(doc, extraScripts);
 
     if (layoutOverlay) {
       const headEndMatch = doc.match(/<\/head>/i);
@@ -519,8 +512,9 @@ export function Preview({ html, score, device = 'desktop', onElementSelected,
    * browser's own back/forward behave as they would in the shipped app. It is
    * exposed through an anchor rather than window.open because popup blockers
    * routinely veto scripted opens but allow a genuine link click. React output is
-   * served compiled; plain HTML as-is. The preview's nav-block wrapper is
-   * deliberately left off so the standalone view behaves like the real thing.
+   * served compiled; plain HTML as-is. The generated
+   * document is never the blob itself (it would run with the app's origin): it
+   * sits in a sandboxed frame, with the nav guard. See buildFullscreenDoc.
    */
   const [fullscreenUrl, setFullscreenUrl] = useState<string | null>(null);
 
@@ -530,7 +524,7 @@ export function Preview({ html, score, device = 'desktop', onElementSelected,
       setFullscreenUrl(null);
       return;
     }
-    const url = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+    const url = URL.createObjectURL(new Blob([buildFullscreenDoc(doc)], { type: 'text/html' }));
     setFullscreenUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [reactDoc, html]);

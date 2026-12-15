@@ -42,18 +42,27 @@ function safeHref(raw: string): string | null {
  */
 function inline(escaped: string): string {
   const spans: string[] = [];
-  let out = escaped.replace(/`([^`]+)`/g, (_m, code: string) => {
-    spans.push(`<code>${code}</code>`);
+  // Generated markup is parked here and restored last, so no later replacement
+  // can reach inside a tag it built (an <img alt> holding `[b](/x)` used to
+  // become an <a>, and `**` in an href became <strong>).
+  const park = (html: string) => {
+    spans.push(html);
     return `\u0000CODE${spans.length - 1}\u0000`;
-  });
+  };
+  let out = escaped
+    .replace(/\u0000/g, '')
+    .replace(/`([^`]+)`/g, (_m, code: string) => park(`<code>${code}</code>`));
 
   out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt: string, src: string) => {
     const href = safeHref(src);
-    return href ? `<img src="${href}" alt="${alt}" />` : whole;
+    return href ? park(`<img src="${href}" alt="${alt}" />`) : whole;
   });
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label: string, target: string) => {
     const href = safeHref(target);
-    return href ? `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>` : whole;
+    // The label stays in the text so emphasis inside a link still works.
+    return href
+      ? `${park(`<a href="${href}" target="_blank" rel="noopener noreferrer">`)}${label}${park('</a>')}`
+      : whole;
   });
 
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');

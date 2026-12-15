@@ -71,6 +71,37 @@ check('and is left as its own text',
 has('markdown inside a code span is not markdown', '`**not bold**`', '<code>**not bold**</code>');
 check('and it did not also become bold', renderMarkdown('`**not bold**`').includes('<strong>'), false);
 
+// --- generated tags are not re-processed -------------------------------------
+// The image pass built `<img alt="...">` as text, and the link pass then ran
+// over that text: a link inside the alt closed the attribute and the rest of
+// the src became attributes, onerror among them.
+// A `/` separates attributes in HTML just as whitespace does, so
+// `<img alt="a" /onerror=x>` has an onerror.
+const attrNames = (html) => {
+  const names = [];
+  const tag = /<[a-zA-Z][^\s>\/]*((?:[\s\/]+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)[\s\/]*>/g;
+  for (const t of html.matchAll(tag))
+    for (const a of t[1].matchAll(/(?:^|[\s\/]+)([^\s=>\/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g)) names.push(a[1].toLowerCase());
+  return names;
+};
+for (const attack of [
+  "![a [b](/x) c](/onerror=location='javascript:alert(1)'//)",
+  '![a [b](/x) c](/onerror=alert(1))',
+  '[x](/a**b**c) and [y](/q*onerror=1*)',
+  '[**b**](/a "x")',
+]) {
+  const names = attrNames(renderMarkdown(attack));
+  check(`no on* attribute from ${JSON.stringify(attack)}`, names.filter((n) => n.startsWith('on')), []);
+}
+check('an image still renders as before', renderMarkdown('![logo](/a.png)'),
+  '<p><img src="/a.png" alt="logo" /></p>');
+check('a link still renders as before', renderMarkdown('[docs](https://example.com)'),
+  '<p><a href="https://example.com" target="_blank" rel="noopener noreferrer">docs</a></p>');
+check('bold inside a link label still works', renderMarkdown('[**b**](/a)'),
+  '<p><a href="/a" target="_blank" rel="noopener noreferrer"><strong>b</strong></a></p>');
+check('a code span inside a link label still works', renderMarkdown('[`c`](/a)'),
+  '<p><a href="/a" target="_blank" rel="noopener noreferrer"><code>c</code></a></p>');
+
 // --- termination -------------------------------------------------------------
 // Every branch must consume a line. A block opener that no branch claims used to
 // be the one shape that could loop forever.
